@@ -1,7 +1,6 @@
 from threading import Lock
 from time import monotonic
 from types import SimpleNamespace
-from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
@@ -20,6 +19,7 @@ from ..staff_placement.staff_placement import (
     check_answer as check_staff_answer,
     generate_question as generate_staff_question,
 )
+from .quizzes_db import create_quiz_attempt
 
 
 quizzes = Blueprint("quizzes", __name__)
@@ -34,7 +34,7 @@ QUIZ_TYPES = {
     "staff_placement": staff_placement_quiz,
 }
 ATTEMPT_TTL_SECONDS = 60 * 60
-# Temporary, single-process storage until quiz_attempts is added to the database.
+# Active question state is local to this backend process.
 active_attempts = {}
 attempt_lock = Lock()
 
@@ -103,7 +103,7 @@ def attempt_response(attempt_id, attempt, now, **extra):
     })
 
 
-# Use the existing profile tables to validate the instrument; no quiz rows are saved.
+# Validate the quiz and instrument, save the attempt, and return the first question.
 @quizzes.post("/start")
 @jwt_required()
 def start_quiz():
@@ -129,7 +129,6 @@ def start_quiz():
                for instrument in user["instruments"]):
         raise BadRequest("Choose a supported instrument from your profile")
 
-    attempt_id = str(uuid4())
     attempt = {
         "user_id": user_id,
         "quiz_type": quiz_type,
@@ -144,6 +143,15 @@ def start_quiz():
         "final_score": None,
         "completed": False,
     }
+    try:
+        # Keep attempt IDs as strings in API responses and route lookups.
+        attempt_id = str(create_quiz_attempt(
+            user["user_id"], instrument_id, quiz_type, attempt["total_questions"]
+        ))
+    except SQLAlchemyError:
+        current_app.logger.exception("Database failure while saving a new quiz attempt")
+        return jsonify({"Error": "Unable to start the quiz. Please try again."}), 500
+
     with attempt_lock:
         now = monotonic()
         # Start the clock after the profile lookup, right before the question is sent.
