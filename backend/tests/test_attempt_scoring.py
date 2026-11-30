@@ -101,10 +101,9 @@ def test_next_question_resets_state_and_restarts_clock():
     assert time_remaining(attempt, now=30.0) == T
 
 
-def test_finish_attempt_scales_to_final_ceiling():
+def test_finish_attempt_sums_question_scores():
     attempt = new_attempt()
     attempt["question_scores"] = [CONFIG.ceiling, CONFIG.floor]
     finish_attempt(attempt)
     assert attempt["completed"]
-    assert attempt["final_score"] == pytest.approx(
-        CONFIG.final_score_ceiling * (CONFIG.ceiling + CONFIG.floor) / (2 * CONFIG.ceiling))
+    assert attempt["final_score"] == pytest.approx(CONFIG.ceiling + CONFIG.floor)

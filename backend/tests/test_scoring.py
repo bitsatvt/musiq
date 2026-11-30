@@ -83,15 +83,20 @@ def test_accuracy_factor_by_elimination_is_zero(config):
         assert accuracy_factor(n - 1, n, config) == pytest.approx(0)
 
 
-def test_final_score_ignores_quiz_length(config):
+def test_final_score_is_sum_of_question_scores(config):
+    scores = [score(t, wrong, T, 4, config) for t, wrong in [(0, 0), (5, 1), (12, 2), (T, 0)]]
+    assert final_score(scores, config) == pytest.approx(sum(scores))
+
+
+def test_final_score_grows_with_quiz_length(config):
     s = score(5, 1, T, 4, config)
-    assert final_score([s] * 3, config) == pytest.approx(final_score([s] * 10, config))
+    assert final_score([s] * 10, config) == pytest.approx(final_score([s] * 3, config) * 10 / 3)
 
 
 def test_final_score_range(config):
-    m = config.final_score_ceiling
-    assert final_score([config.ceiling] * 5, config) == pytest.approx(m)
-    assert final_score([config.floor] * 5, config) == pytest.approx(m * config.floor / config.ceiling)
+    n = 5
+    assert final_score([config.ceiling] * n, config) == pytest.approx(n * config.ceiling)
+    assert final_score([config.floor] * n, config) == pytest.approx(n * config.floor)
 
 
 def test_final_score_requires_scores(config):
@@ -107,7 +112,7 @@ def test_rejects_bad_inputs(config, args):
 
 def test_config_rejects_retention_above_accuracy_weight():
     raw = {"ceiling": 1000, "floor": 100, "gracePeriodSec": 1.5, "timeExponent": 2,
-           "mistakeRetention": 0.6, "accuracyWeight": 0.5, "finalScoreCeiling": 100}
+           "mistakeRetention": 0.6, "accuracyWeight": 0.5}
     with pytest.raises(ValueError):
         ScoringConfig.from_dict(raw)
     ScoringConfig.from_dict(json.loads(json.dumps({**raw, "mistakeRetention": 0.5})))

@@ -15,7 +15,6 @@ class ScoringConfig:
     time_exponent: float
     mistake_retention: float
     accuracy_weight: float
-    final_score_ceiling: float
 
     @classmethod
     def from_dict(cls, raw):
@@ -26,7 +25,6 @@ class ScoringConfig:
             time_exponent=raw["timeExponent"],
             mistake_retention=raw["mistakeRetention"],
             accuracy_weight=raw["accuracyWeight"],
-            final_score_ceiling=raw["finalScoreCeiling"],
         )
         if not 0 <= config.floor < config.ceiling:
             raise ValueError("floor must be in [0, ceiling)")
@@ -39,8 +37,6 @@ class ScoringConfig:
         # r <= alpha is the anti-spam constraint; it holds for every N, so it is enforced on load.
         if not 0 < config.mistake_retention <= config.accuracy_weight:
             raise ValueError("mistakeRetention must be in (0, accuracyWeight]")
-        if config.final_score_ceiling <= 0:
-            raise ValueError("finalScoreCeiling must be > 0")
         return config
 
 def load_presets(path=CONFIG_PATH):
@@ -78,11 +74,11 @@ inputs. Returns a high score when the user answers quick and accurately and low 
 
 
 def final_score(question_scores, config):
-    """Final quiz score: question scores summed and scaled to the fixed ceiling M, so quiz length
-    does not change it. Ranges from M * F / C to M."""
+    """Final quiz score: the plain sum of the question scores, so it grows with quiz length.
+    Ranges from n * F to n * C for n questions."""
     if not question_scores:
         raise ValueError("at least one question score is required")
-    return config.final_score_ceiling * sum(question_scores) / (len(question_scores) * config.ceiling)
+    return sum(question_scores)
 
 
 def satisfies_anti_spam(config, num_choices):

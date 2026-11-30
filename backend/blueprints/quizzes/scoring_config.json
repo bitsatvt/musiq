@@ -2,15 +2,15 @@
   "presets": {
     "balanced": {
       "ceiling": 1000, "floor": 100, "gracePeriodSec": 1.5, "timeExponent": 2,
-      "mistakeRetention": 0.5, "accuracyWeight": 0.5, "finalScoreCeiling": 1000
+      "mistakeRetention": 0.5, "accuracyWeight": 0.5
     },
     "forgiving": {
       "ceiling": 1000, "floor": 100, "gracePeriodSec": 2, "timeExponent": 3,
-      "mistakeRetention": 0.6, "accuracyWeight": 0.6, "finalScoreCeiling": 1000
+      "mistakeRetention": 0.6, "accuracyWeight": 0.6
     },
     "competitive": {
       "ceiling": 1000, "floor": 100, "gracePeriodSec": 1, "timeExponent": 1.5,
-      "mistakeRetention": 0.3, "accuracyWeight": 0.35, "finalScoreCeiling": 1000
+      "mistakeRetention": 0.3, "accuracyWeight": 0.35
     }
   }
 }

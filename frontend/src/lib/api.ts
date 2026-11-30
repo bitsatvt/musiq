@@ -82,7 +82,7 @@ export type QuizAttempt<Question = ToneRecognitionQuestion> = {
   time_remaining_sec: number;
   timed_out: boolean;
   question_score: number | null; // set once the question is answered correctly or times out
-  final_score: number | null;    // set once completed; average points per question, same scale as question_score
+  final_score: number | null;    // set once completed; sum of all question_scores
 };
 
 export type QuizAnswerResult<Question = ToneRecognitionQuestion> = QuizAttempt<Question> & {
