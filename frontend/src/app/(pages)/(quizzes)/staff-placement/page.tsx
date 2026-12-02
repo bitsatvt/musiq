@@ -162,9 +162,9 @@ function PlacementStaff({
                 height="10"
                 rx="5"
                 fill="#6D52A3"
-                fillOpacity={isSelected ? 0.14 : isHovered ? 0.1 : 0}
+                fillOpacity={isSelected ? 0.14 : 0}
                 stroke="#6D52A3"
-                strokeWidth={isSelected || isHovered ? 1.5 : 0}
+                strokeWidth={isSelected ? 1.5 : 0}
                 strokeDasharray={isSelected ? undefined : "4 4"}
               />
               {isSelected ? (
@@ -264,7 +264,12 @@ export default function StaffPlacementQuiz() {
   const [quizStarted, setQuizStarted] = useState(false)
   const [quizFinished, setQuizFinished] = useState(false)
   const [attempt, setAttempt] = useState<QuizAttempt<StaffPlacementQuestion> | null>(null)
-  const [score, setScore] = useState(0)
+  const [score, setScore] = useState<number | null>(null)
+  // The server owns the clock; these values drive only the display countdown.
+  const [timeLimit, setTimeLimit] = useState(20)
+  const [deadline, setDeadline] = useState(0)
+  const [now, setNow] = useState(0)
+  const [timedOut, setTimedOut] = useState(false)
   const [selectedPosition, setSelectedPosition] = useState<string | null>(null)
   const [hoveredPosition, setHoveredPosition] = useState<StaffPosition | null>(null)
   const [submissionResult, setSubmissionResult] = useState<"correct" | "incorrect" | null>(null)
@@ -290,6 +295,12 @@ export default function StaffPlacementQuiz() {
     choices: [],
   }
   const selectedPositionData = staffPositions.find((position) => position.id === selectedPosition)
+  const secondsLeft = Math.max(0, (deadline - now) / 1000)
+  // The server confirms the timeout on the next request; the client countdown
+  // locks the controls immediately so the display cannot accept late picks.
+  const clientTimedOut = Boolean(attempt && !attempt.answered_correctly && secondsLeft === 0)
+  const questionLocked = Boolean(attempt?.answered_correctly || timedOut || clientTimedOut)
+  const timeUp = Boolean(attempt && !attempt.answered_correctly && questionLocked)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -328,9 +339,20 @@ export default function StaffPlacementQuiz() {
 
   function applyQuizState(nextAttempt: QuizAttempt<StaffPlacementQuestion>) {
     setAttempt(nextAttempt)
-    setScore(nextAttempt.first_try_correct)
+    setScore(nextAttempt.final_score)
     setQuizFinished(nextAttempt.completed)
+    const received = performance.now()
+    setNow(received)
+    setDeadline(received + nextAttempt.time_remaining_sec * 1000)
+    setTimeLimit(nextAttempt.time_limit_sec)
+    setTimedOut(nextAttempt.timed_out)
   }
+
+  useEffect(() => {
+    if (!quizStarted || quizFinished || !attempt || attempt.answered_correctly || timedOut) return
+    const id = setInterval(() => setNow(performance.now()), 100)
+    return () => clearInterval(id)
+  }, [quizStarted, quizFinished, attempt, timedOut, deadline])
 
   function queueQuizAction(action: "answer" | "next" | "complete", answer = "") {
     if (!attempt) return
@@ -367,7 +389,7 @@ export default function StaffPlacementQuiz() {
   }
 
   function moveToNextQuestion() {
-    if (!attempt?.answered_correctly) return
+    if (!attempt || !questionLocked) return
     queueQuizAction(attempt.question_number === attempt.total_questions ? "complete" : "next")
   }
 
@@ -391,10 +413,9 @@ export default function StaffPlacementQuiz() {
       const session = await startQuizAttempt<StaffPlacementQuestion>("staff_placement", selectedInstrument.instrument_id, controller.signal)
       quizRequest.current?.abort()
       quizRequest.current = new AbortController()
-      setAttempt(session)
+      applyQuizState(session)
       setQuizStarted(true)
       setQuizFinished(false)
-      setScore(session.first_try_correct)
       resetPlacement()
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Unable to start the quiz.")
@@ -409,7 +430,7 @@ export default function StaffPlacementQuiz() {
     setAttempt(null)
     setQuizStarted(false)
     setQuizFinished(false)
-    setScore(0)
+    setScore(null)
     resetPlacement()
   }
 
@@ -462,7 +483,7 @@ export default function StaffPlacementQuiz() {
                       setAttempt(null)
                       setQuizStarted(false)
                       setQuizFinished(false)
-                      setScore(0)
+                      setScore(null)
                       resetPlacement()
                     }}
                     className="cursor-pointer py-3 font-medium hover:bg-stone-100"
@@ -489,26 +510,24 @@ export default function StaffPlacementQuiz() {
           {errorMessage && <p role="alert" className="mt-4 text-center text-sm text-red-600">{errorMessage}</p>}
         </Card>
       ) : quizFinished ? (
-        <Card className="border-none bg-white p-8 text-center shadow-xl md:p-12">
+        <Card className="border-none bg-white p-12 text-center shadow-xl">
           <CardHeader>
-            <div className="mx-auto mb-5 flex size-14 items-center justify-center rounded-2xl bg-[#6D52A3]/10 text-[#6D52A3]">
-              <Check className="size-7" />
-            </div>
-            <CardTitle className="mb-4 text-4xl font-extrabold tracking-tight text-[#1A1A1A] md:text-5xl">
-              Quiz complete
+            <CardTitle className="text-5xl font-extrabold text-[#1A1A1A]">
+              Quiz Complete!
             </CardTitle>
-            <CardDescription className="text-lg text-gray-500 md:text-xl">
-              {instrument!.name} staff placement
+            <div className="mt-8 flex flex-col items-center">
+              <p aria-label="Final score" className="font-extrabold text-[#6D52A3] tabular-nums">
+                <span className="text-7xl">{score === null ? "—" : `+${Math.round(score)}`}</span>
+                <span className="text-3xl text-gray-400"> points</span>
+              </p>
+            </div>
+            <CardDescription className="mt-6 text-lg text-gray-600">
+              {instrument!.name} staff placement · First-try correct: <span className="font-bold">{attempt?.first_try_correct}/{attempt?.total_questions}</span>
             </CardDescription>
           </CardHeader>
-          <CardContent className="mt-6">
-            <p className="text-3xl font-extrabold text-[#6D52A3]">
-              You scored {score} out of {attempt?.total_questions ?? 0}
-            </p>
-          </CardContent>
-          <CardFooter className="mt-6 justify-center pb-0">
-            <Button onClick={restartQuiz} className="min-w-56 rounded-2xl bg-[#6D52A3] px-10 py-7 text-lg font-bold text-white">
-              Start over
+          <CardFooter className="mt-10 flex justify-center">
+            <Button onClick={restartQuiz} className="rounded-2xl bg-[#6D52A3] px-10 py-6 text-xl font-bold text-white">
+              Try Again
             </Button>
           </CardFooter>
         </Card>
@@ -521,6 +540,15 @@ export default function StaffPlacementQuiz() {
               <div className="mb-4 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-gray-100">
                 <div className="h-full bg-[#6D52A3] transition-all" style={{ width: `${((attempt?.question_number ?? 1) / (attempt?.total_questions ?? 1)) * 100}%` }} />
               </div>
+              <div className="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-gray-100">
+                <div
+                  className={`h-full transition-[width] duration-100 ${secondsLeft <= 5 ? "bg-red-500" : "bg-[#6D52A3]/60"}`}
+                  style={{ width: `${questionLocked ? 0 : (secondsLeft / timeLimit) * 100}%` }}
+                />
+              </div>
+              <p className="mt-1 text-xs font-bold tabular-nums text-gray-500">
+                {timeUp ? "Time's up" : questionLocked ? "\u00a0" : `${Math.ceil(secondsLeft)}s`}
+              </p>
               <CardTitle className="text-2xl text-[#1A1A1A]">Place the {targetNote.display_name} on the staff</CardTitle>
               <CardDescription className="mt-1">{instrument!.name} · {instrument!.clefs} · Written range {instrument!.range}</CardDescription>
             </div>
@@ -554,10 +582,10 @@ export default function StaffPlacementQuiz() {
             disabled={attempt?.answered_correctly ?? false}
           />
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className={submissionResult === "correct" ? "text-sm font-semibold text-green-600" : submissionResult === "incorrect" ? "text-sm font-semibold text-red-600" : "text-sm text-gray-500"}>
-              {submissionResult === "correct" ? `Correct. This position represents ${targetNote.display_name}.` : submissionResult === "incorrect" ? `Incorrect. You selected ${selectedNote ?? "a different note"}; continue to the next question below.` : selectedPosition ? "Placement selected. You can change it before submitting." : instrument!.notationNote}
+            <p role="status" className={timeUp ? "text-sm font-semibold text-red-600" : submissionResult === "correct" ? "text-sm font-semibold uppercase text-green-600" : submissionResult === "incorrect" ? "text-sm font-semibold text-red-600" : "text-sm text-gray-500"}>
+              {timeUp ? "Time's up. Continue to the next question." : submissionResult === "correct" ? `Correct! +${Math.round(attempt?.question_score ?? 0)} points` : submissionResult === "incorrect" ? `Incorrect. You selected ${selectedNote ?? "a different note"}; continue to the next question below.` : selectedPosition ? "Placement selected. You can change it before submitting." : instrument!.notationNote}
             </p>
-            {!attempt?.answered_correctly && selectedPosition ? (
+            {!questionLocked && selectedPosition ? (
               <Button variant="outline" onClick={resetPlacement} className="gap-2 rounded-xl">
                 <RotateCcw className="size-4" /> Clear placement
               </Button>
@@ -566,11 +594,11 @@ export default function StaffPlacementQuiz() {
         </CardContent>
           <CardFooter className="justify-center px-0 pb-0 pt-6">
             <Button
-              disabled={(!selectedPosition && !attempt?.answered_correctly) || isLoading}
-              onClick={attempt?.answered_correctly ? moveToNextQuestion : submitPlacement}
+              disabled={(!selectedPosition && !questionLocked) || isLoading}
+              onClick={questionLocked ? moveToNextQuestion : submitPlacement}
               className="min-w-56 rounded-2xl bg-[#6D52A3] px-10 py-7 text-lg font-bold text-white disabled:opacity-60"
             >
-              {isLoading ? "Checking..." : attempt?.answered_correctly ? "Next question" : "Submit placement"}
+              {isLoading ? "Checking..." : questionLocked ? "Next question" : "Submit placement"}
             </Button>
           </CardFooter>
           {errorMessage && <p role="alert" className="pt-4 text-center text-sm text-red-600">{errorMessage}</p>}
