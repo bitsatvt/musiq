@@ -1,5 +1,6 @@
 from threading import Lock
 from time import monotonic
+from types import SimpleNamespace
 from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
@@ -13,10 +14,25 @@ from .attempt_scoring import (
     TIME_LIMIT_SEC, expire_if_timed_out, finish_attempt, question_done,
     record_guess, start_question, time_remaining,
 )
+from ..staff_placement.staff_placement import (
+    TOTAL_QUESTIONS as STAFF_TOTAL_QUESTIONS,
+    SUPPORTED_INSTRUMENTS as STAFF_SUPPORTED_INSTRUMENTS,
+    check_answer as check_staff_answer,
+    generate_question as generate_staff_question,
+)
 
 
 quizzes = Blueprint("quizzes", __name__)
-QUIZ_TYPES = {"tone_recognition": tone_recognition}
+staff_placement_quiz = SimpleNamespace(
+    TOTAL_QUESTIONS=STAFF_TOTAL_QUESTIONS,
+    SUPPORTED_INSTRUMENTS=STAFF_SUPPORTED_INSTRUMENTS,
+    generate_question=generate_staff_question,
+    check_answer=check_staff_answer,
+)
+QUIZ_TYPES = {
+    "tone_recognition": tone_recognition,
+    "staff_placement": staff_placement_quiz,
+}
 ATTEMPT_TTL_SECONDS = 60 * 60
 # Temporary, single-process storage until quiz_attempts is added to the database.
 active_attempts = {}
@@ -118,6 +134,8 @@ def start_quiz():
         "user_id": user_id,
         "quiz_type": quiz_type,
         "instrument_id": instrument_id,
+        "instrument_name": next(item["name"] for item in user["instruments"]
+                                 if item["instrument_id"] == instrument_id),
         "question_number": 1,
         "total_questions": module.TOTAL_QUESTIONS,
         "time_limit": TIME_LIMIT_SEC,
@@ -129,7 +147,10 @@ def start_quiz():
     with attempt_lock:
         now = monotonic()
         # Start the clock after the profile lookup, right before the question is sent.
-        start_question(attempt, module.generate_question(), now)
+        question = (module.generate_question(attempt["instrument_name"])
+                    if quiz_type == "staff_placement"
+                    else module.generate_question())
+        start_question(attempt, question, now)
         remove_expired_attempts(now)
         for old_id in list(active_attempts):
             old = active_attempts[old_id]
@@ -181,7 +202,10 @@ def next_question(attempt_id):
             raise Conflict("Complete the attempt after the final question")
         module = QUIZ_TYPES[attempt["quiz_type"]]
         attempt["question_number"] += 1
-        start_question(attempt, module.generate_question(), now)
+        question = (module.generate_question(attempt["instrument_name"])
+                    if attempt["quiz_type"] == "staff_placement"
+                    else module.generate_question())
+        start_question(attempt, question, now)
         return attempt_response(attempt_id, attempt, now)
 
 

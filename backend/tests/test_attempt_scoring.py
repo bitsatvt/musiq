@@ -107,3 +107,11 @@ def test_finish_attempt_sums_question_scores():
     finish_attempt(attempt)
     assert attempt["completed"]
     assert attempt["final_score"] == pytest.approx(CONFIG.ceiling + CONFIG.floor)
+
+
+def test_staff_finish_attempt_uses_same_raw_scale_as_tone():
+    attempt = new_attempt()
+    attempt["quiz_type"] = "staff_placement"
+    attempt["question_scores"] = [CONFIG.ceiling, CONFIG.floor]
+    finish_attempt(attempt)
+    assert attempt["final_score"] == pytest.approx(CONFIG.ceiling + CONFIG.floor)
