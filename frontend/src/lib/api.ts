@@ -124,7 +124,7 @@ export type QuizAttempt<Question = ToneRecognitionQuestion> = {
   instrument_id: number;
   question_number: number;
   total_questions: number;
-  question: Question;
+  question: Question | null; // Saved completions may no longer have active question data.
   first_try_correct: number;
   answered_correctly: boolean;
   completed: boolean;

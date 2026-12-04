@@ -6,8 +6,7 @@ from flask import Blueprint, jsonify
 
 staff_placement = Blueprint("staff_placement", __name__)
 
-QUIZ_LENGTH = 10
-TOTAL_QUESTIONS = QUIZ_LENGTH
+TOTAL_QUESTIONS = 10
 SUPPORTED_INSTRUMENTS = {"Piano", "Violin", "Guitar", "Trumpet"}
 
 INSTRUMENTS = {
@@ -93,10 +92,10 @@ def _staff_positions(clef, label):
     ]
 
 
-def _question(position, question_number):
+def _question(position):
     letter = position["note"][0]
     return {
-        "id": f"question-{question_number}-{uuid4().hex[:8]}",
+        "id": f"question-{uuid4().hex[:8]}",
         "display_name": position["note"],
         "letter": letter,
         "octave": int(position["note"][-1]),
@@ -130,7 +129,7 @@ def generate_question(instrument_name):
     target = choice(positions)
     choices = [_serialize_position(position) for position in positions]
     shuffle(choices)
-    question = _question(target, 0)
+    question = _question(target)
     question["choices"] = choices
     return question
 
