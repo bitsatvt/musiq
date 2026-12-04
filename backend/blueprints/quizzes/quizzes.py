@@ -1,6 +1,5 @@
 from threading import Lock
 from time import monotonic
-from types import SimpleNamespace
 
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
@@ -8,31 +7,19 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import BadRequest, Conflict, HTTPException, NotFound
 
 from ..users.user_db import get_user_by_id
-from . import tone_recognition
+from . import staff_placement, tone_recognition
 from .attempt_scoring import (
     SCORING_CONFIG, TIME_LIMIT_SEC, expire_if_timed_out, finish_attempt, question_done,
     record_guess, start_question, time_remaining,
-)
-from ..staff_placement.staff_placement import (
-    TOTAL_QUESTIONS as STAFF_TOTAL_QUESTIONS,
-    SUPPORTED_INSTRUMENTS as STAFF_SUPPORTED_INSTRUMENTS,
-    check_answer as check_staff_answer,
-    generate_question as generate_staff_question,
 )
 from .quizzes_db import complete_quiz_attempt, create_quiz_attempt
 from .scoring import final_score
 
 
 quizzes = Blueprint("quizzes", __name__)
-staff_placement_quiz = SimpleNamespace(
-    TOTAL_QUESTIONS=STAFF_TOTAL_QUESTIONS,
-    SUPPORTED_INSTRUMENTS=STAFF_SUPPORTED_INSTRUMENTS,
-    generate_question=generate_staff_question,
-    check_answer=check_staff_answer,
-)
 QUIZ_TYPES = {
     "tone_recognition": tone_recognition,
-    "staff_placement": staff_placement_quiz,
+    "staff_placement": staff_placement,
 }
 ATTEMPT_TTL_SECONDS = 60 * 60
 # Active question state is local to this backend process.
@@ -234,6 +221,7 @@ def complete_quiz(attempt_id):
         raise NotFound("Quiz attempt not found. Please start the quiz again.")
 
     active_attempt_id = str(attempt_id)
+    total_score = None
     points_earned = None
     first_try_correct = None
     with attempt_lock:
@@ -245,7 +233,8 @@ def complete_quiz(attempt_id):
             if number != attempt["total_questions"] or not question_done(attempt):
                 raise Conflict("Finish every question before completing the quiz")
             if not attempt["completed"]:
-                points_earned = round(final_score(attempt["question_scores"], SCORING_CONFIG))
+                total_score = final_score(attempt["question_scores"], SCORING_CONFIG)
+                points_earned = round(total_score)
                 first_try_correct = attempt["first_try_correct"]
 
     try:
@@ -263,7 +252,8 @@ def complete_quiz(attempt_id):
 
     if attempt is not None:
         with attempt_lock:
-            finish_attempt(attempt)
+            if not attempt["completed"]:
+                finish_attempt(attempt, total_score)
             return attempt_response(
                 active_attempt_id, attempt, now, points_earned=saved_attempt["points_earned"],
             )

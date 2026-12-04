@@ -185,8 +185,10 @@ export default function ToneRecognitionQuiz() {
     setCurrentQuestion(attempt.question_number)
     setTotalQuestions(attempt.total_questions)
     setTotalCorrect(attempt.first_try_correct)
-    setCurrentNote(attempt.question.note)
-    setChoices(attempt.question.choices)
+    if (attempt.question) {
+      setCurrentNote(attempt.question.note)
+      setChoices(attempt.question.choices)
+    }
     setAnsweredCorrectly(attempt.answered_correctly)
     setFinished(attempt.completed)
     // Resync the countdown with the server on every response, so network delay only ever shortens it.
@@ -249,7 +251,9 @@ export default function ToneRecognitionQuiz() {
         setFeedback("")
       }
       // The server's timer is already running, so play each new question's note straight away.
-      if (action === "next" && attempt.question_number !== currentQuestion) playNote(attempt.question.note)
+      if (action === "next" && attempt.question_number !== currentQuestion && attempt.question) {
+        playNote(attempt.question.note)
+      }
     }).catch((error) => {
       if (!signal.aborted) setFeedback(error instanceof Error ? error.message : "Unable to update the quiz. Please try again.")
     })
@@ -289,7 +293,7 @@ export default function ToneRecognitionQuiz() {
       applyQuizState(attempt)
       setStarted(true)
       setFeedback("")
-      playNote(attempt.question.note)
+      if (attempt.question) playNote(attempt.question.note)
     } catch (error) {
       if (!controller.signal.aborted) setStartError(error instanceof Error ? error.message : "Unable to start the quiz. Please try again.")
     } finally {

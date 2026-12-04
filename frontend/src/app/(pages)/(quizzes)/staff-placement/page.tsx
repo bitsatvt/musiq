@@ -282,7 +282,7 @@ export default function StaffPlacementQuiz() {
   const instrument = instrumentConfigs.find((item) => item.name === selectedInstrument?.name) ?? instrumentConfigs[0]
   const canStart = profile.status === "ready" && !starting &&
     availableInstruments.some((item) => item.instrument_id === selectedInstrument?.instrument_id)
-  const displayPositions = instrument && attempt ? getStaffPositions(instrument, attempt.question.choices) : []
+  const displayPositions = instrument && attempt?.question ? getStaffPositions(instrument, attempt.question.choices) : []
   const staffPositions = displayPositions
   const targetNote = attempt?.question ?? {
     id: "",
