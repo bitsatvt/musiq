@@ -1,7 +1,5 @@
 from threading import Lock
 from time import monotonic
-from types import SimpleNamespace
-from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
@@ -9,32 +7,22 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import BadRequest, Conflict, HTTPException, NotFound
 
 from ..users.user_db import get_user_by_id
-from . import tone_recognition
+from . import staff_placement, tone_recognition
 from .attempt_scoring import (
-    TIME_LIMIT_SEC, expire_if_timed_out, finish_attempt, question_done,
+    SCORING_CONFIG, TIME_LIMIT_SEC, expire_if_timed_out, finish_attempt, question_done,
     record_guess, start_question, time_remaining,
 )
-from ..staff_placement.staff_placement import (
-    TOTAL_QUESTIONS as STAFF_TOTAL_QUESTIONS,
-    SUPPORTED_INSTRUMENTS as STAFF_SUPPORTED_INSTRUMENTS,
-    check_answer as check_staff_answer,
-    generate_question as generate_staff_question,
-)
+from .quizzes_db import complete_quiz_attempt, create_quiz_attempt
+from .scoring import final_score
 
 
 quizzes = Blueprint("quizzes", __name__)
-staff_placement_quiz = SimpleNamespace(
-    TOTAL_QUESTIONS=STAFF_TOTAL_QUESTIONS,
-    SUPPORTED_INSTRUMENTS=STAFF_SUPPORTED_INSTRUMENTS,
-    generate_question=generate_staff_question,
-    check_answer=check_staff_answer,
-)
 QUIZ_TYPES = {
     "tone_recognition": tone_recognition,
-    "staff_placement": staff_placement_quiz,
+    "staff_placement": staff_placement,
 }
 ATTEMPT_TTL_SECONDS = 60 * 60
-# Temporary, single-process storage until quiz_attempts is added to the database.
+# Active question state is local to this backend process.
 active_attempts = {}
 attempt_lock = Lock()
 
@@ -67,12 +55,19 @@ def remove_expired_attempts(now):
 
 # Called while holding attempt_lock so ownership checks and updates stay together.
 # `now` is read once per request so timing, expiry and the response all agree.
-def get_attempt(attempt_id, now):
+def find_active_attempt(attempt_id, now):
     remove_expired_attempts(now)
     attempt = active_attempts.get(attempt_id)
     if attempt is None or attempt["user_id"] != get_jwt_identity():
-        raise NotFound("Quiz attempt not found. Please start the quiz again.")
+        return None
     attempt["last_activity"] = now
+    return attempt
+
+
+def get_attempt(attempt_id, now):
+    attempt = find_active_attempt(attempt_id, now)
+    if attempt is None:
+        raise NotFound("Quiz attempt not found. Please start the quiz again.")
     return attempt
 
 # Check that the request is for the current question number, raising Conflict if not.
@@ -103,7 +98,7 @@ def attempt_response(attempt_id, attempt, now, **extra):
     })
 
 
-# Use the existing profile tables to validate the instrument; no quiz rows are saved.
+# Validate the quiz and instrument, save the attempt, and return the first question.
 @quizzes.post("/start")
 @jwt_required()
 def start_quiz():
@@ -129,7 +124,6 @@ def start_quiz():
                for instrument in user["instruments"]):
         raise BadRequest("Choose a supported instrument from your profile")
 
-    attempt_id = str(uuid4())
     attempt = {
         "user_id": user_id,
         "quiz_type": quiz_type,
@@ -144,9 +138,18 @@ def start_quiz():
         "final_score": None,
         "completed": False,
     }
+    try:
+        # Keep attempt IDs as strings in API responses and route lookups.
+        attempt_id = str(create_quiz_attempt(
+            user["user_id"], instrument_id, quiz_type, attempt["total_questions"]
+        ))
+    except SQLAlchemyError:
+        current_app.logger.exception("Database failure while saving a new quiz attempt")
+        return jsonify({"Error": "Unable to start the quiz. Please try again."}), 500
+
     with attempt_lock:
         now = monotonic()
-        # Start the clock after the profile lookup, right before the question is sent.
+        # Start the clock after the database work, right before the question is sent.
         question = (module.generate_question(attempt["instrument_name"])
                     if quiz_type == "staff_placement"
                     else module.generate_question())
@@ -209,17 +212,61 @@ def next_question(attempt_id):
         return attempt_response(attempt_id, attempt, now)
 
 
-# Completion computes the final score; database persistence will be added separately.
-@quizzes.post("/<attempt_id>/complete")
+# Save the result or replay the saved result when an attempt is already complete.
+@quizzes.post("/<int:attempt_id>/complete")
 @jwt_required()
 def complete_quiz(attempt_id):
     number = question_number(request_data())
+    if not 0 < attempt_id < 2**64:
+        raise NotFound("Quiz attempt not found. Please start the quiz again.")
+
+    active_attempt_id = str(attempt_id)
+    total_score = None
+    points_earned = None
+    first_try_correct = None
     with attempt_lock:
         now = monotonic()
-        attempt = get_attempt(attempt_id, now)
-        check_current_question(attempt, number)
-        expire_if_timed_out(attempt, now)
-        if number != attempt["total_questions"] or not question_done(attempt):
-            raise Conflict("Finish every question before completing the quiz")
-        finish_attempt(attempt)
-        return attempt_response(attempt_id, attempt, now)
+        attempt = find_active_attempt(active_attempt_id, now)
+        if attempt is not None:
+            check_current_question(attempt, number)
+            expire_if_timed_out(attempt, now)
+            if number != attempt["total_questions"] or not question_done(attempt):
+                raise Conflict("Finish every question before completing the quiz")
+            if not attempt["completed"]:
+                total_score = final_score(attempt["question_scores"], SCORING_CONFIG)
+                points_earned = round(total_score)
+                first_try_correct = attempt["first_try_correct"]
+
+    try:
+        saved_attempt = complete_quiz_attempt(
+            attempt_id, int(get_jwt_identity()), points_earned, first_try_correct,
+        )
+    except SQLAlchemyError:
+        current_app.logger.exception("Database failure while completing a quiz attempt")
+        return jsonify({"Error": "Unable to save the quiz result. Please try again."}), 500
+
+    if saved_attempt is None or saved_attempt["completed_at"] is None:
+        raise NotFound("Quiz attempt not found. Please start the quiz again.")
+    if number != saved_attempt["total_questions"]:
+        raise Conflict("This question is no longer current")
+
+    if attempt is not None:
+        with attempt_lock:
+            if not attempt["completed"]:
+                finish_attempt(attempt, total_score)
+            return attempt_response(
+                active_attempt_id, attempt, now, points_earned=saved_attempt["points_earned"],
+            )
+
+    # Only summary results remain when the active state has expired or the server restarted.
+    return attempt_response(active_attempt_id, {
+        **saved_attempt,
+        "question_number": saved_attempt["total_questions"],
+        "question": None,
+        "answered_correctly": True,
+        "completed": True,
+        "time_limit": TIME_LIMIT_SEC,
+        "timed_out": False,
+        "question_score": None,
+        "final_score": saved_attempt["points_earned"],
+    }, now, points_earned=saved_attempt["points_earned"])

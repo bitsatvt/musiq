@@ -2,7 +2,7 @@ from flask import Flask
 from blueprints.users.users import users, instruments
 from blueprints.friends.friends import friends
 from blueprints.quizzes.quizzes import quizzes
-from blueprints.staff_placement.staff_placement import staff_placement
+from blueprints.quizzes.staff_placement import staff_placement
 from flask_jwt_extended import JWTManager
 from flask_cors import CORS
 from dotenv import load_dotenv

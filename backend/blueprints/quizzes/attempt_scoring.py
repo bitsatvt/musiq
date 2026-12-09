@@ -67,6 +67,9 @@ def time_remaining(attempt, now):
     return max(0.0, attempt["time_limit"] - (now - attempt["question_started_at"]))
 
 
-def finish_attempt(attempt):
+def finish_attempt(attempt, total_score=None):
+    """Mark completion, reusing a total calculated before the database save when provided."""
+    if total_score is None:
+        total_score = final_score(attempt["question_scores"], SCORING_CONFIG)
+    attempt["final_score"] = total_score
     attempt["completed"] = True
-    attempt["final_score"] = final_score(attempt["question_scores"], SCORING_CONFIG)
